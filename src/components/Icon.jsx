@@ -85,6 +85,10 @@ function paths(name) {
 
     case 'list':
       return <path d="M4 6h16M4 12h10M4 18h14" />
+    // The drag handle on a row being reordered — three equal lines, so it does not read as
+    // the ragged `list` above.
+    case 'grip':
+      return <path d="M5 8h14M5 12h14M5 16h14" />
 
     /* The app's own mark, on Today alone. Same primitives as `public/icon.svg`, drawn on
        that file's 512 grid and scaled down here so the two cannot drift — edit both or

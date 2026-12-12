@@ -1212,10 +1212,10 @@ button.row:active {
   background: var(--accent);
 }
 
-/* The exercise in progress reads as neither finished nor untouched. --bg-tertiary is the
-   same surface the steppers sit on, so it is visible without competing with the accent. */
+/* The exercise in progress reads as neither finished nor untouched: the accent's fill shade,
+   darker than done and well clear of the grey todo, so the three still separate in greyscale. */
 .logger-bar-seg[data-state='current'] {
-  background: var(--bg-tertiary);
+  background: var(--accent-fill);
 }
 
 /* The number you are chasing. Largest thing on screen after the stepper values themselves. */
@@ -2937,7 +2937,8 @@ button.row:active,
   cursor: pointer;
 }
 
-.row-more {
+.row-more,
+.row-grip {
   flex-shrink: 0;
   min-width: 44px;
   min-height: 44px;
@@ -2948,6 +2949,31 @@ button.row:active,
   background: none;
   border: none;
   cursor: pointer;
+}
+
+/* Reorder mode. The handle alone claims the touch — `touch-action: none` there and nowhere
+   else, so the rest of the row still scrolls the screen. The callout and selection would
+   otherwise open on the long press a drag starts with. */
+.row-grip {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  cursor: grab;
+}
+
+/* Rows slide aside only while a drag is live. On the drop the list re-renders in its new
+   order with the offsets gone, and a transition then would slide each row back from where
+   it already sits. The dragged row follows the finger with no transition, and takes the
+   pressed fill rather than a shadow — the app has one shadow and this is not it. */
+.list.is-dragging .row {
+  transition: transform 0.22s var(--ease-out);
+}
+
+.list.is-dragging .row[data-dragging] {
+  transition: none;
+  background: var(--bg-tertiary);
+  z-index: 1;
 }
 
 /* ---- Weight hint ---- */

@@ -114,7 +114,7 @@ src/
   components/    shared UI — lists, sheets, steppers, the rest timer
   store.js       the single Zustand store; every screen reads and writes through it
   assets/        the bundled display typeface
-  data/          the generated exercise dataset (371 exercises, 255 KB)
+  data/          the generated exercise dataset (374 exercises, 256 KB)
 ```
 
 ## Designing your own program
@@ -127,7 +127,7 @@ The **Plan** screen is where a program is built and adjusted. From it you can:
 
 - **Change the length** — 12, 18, 24, 30, 36 or 48 sessions per block.
 - **Add, remove and reorder** the exercises within each rotation.
-- **Swap any exercise** for one of the 371 in the Library. Custom exercises — a name and a
+- **Swap any exercise** for one of the 374 in the Library. Custom exercises — a name and a
   body part — are created from the Library screen and can then be used like any other.
 - **Set the sets, rep range and rest** for every exercise, and override the weight increment
   on machines with coarse stacks.

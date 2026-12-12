@@ -97,7 +97,17 @@ const SEEDED = [
   '2330', '0201', '0025', '0739', '0027', '0031',
 ]
 
+// Kept past every rule — common rehab and accessory movements that the variant pass would
+// otherwise drop, since it removes single-leg work by design. 0628 is named "monster
+// walk" upstream but its steps are the banded side step.
+const REVIEWED_IN = new Set([
+  '1425', // sled 45 degrees one leg press
+  '1392', // sled one leg calf press on leg press
+  '0628', // monster walk
+])
+
 function keep(e) {
+  if (REVIEWED_IN.has(e.id)) return true
   if (!EQUIPMENT.includes(e.equipment)) return false
   if (REVIEWED_OUT.has(e.id)) return false
   const n = e.name.toLowerCase()

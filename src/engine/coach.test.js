@@ -65,11 +65,13 @@ describe('already trained today', () => {
     expect(r.detail).toBe('1 session logged')
   })
 
-  // Extra is extra: a bonus session does not take the planned lift off the card.
-  it('still offers the planned lift after an extra session', () => {
+  // An extra session fills no target, but it is still a lift done today — the card does not
+  // ask for a second one.
+  it('does not offer a second session after an extra session', () => {
     const extra = { ...lift(iso(2026, 8, 31, 7, 0)), freeform: true, extra: true, rotationIndex: null }
     const r = recommend(state({ workouts: [extra] }), local(2026, 8, 31, 19, 0))
-    expect(r.kind).toBe('lift')
+    expect(r.kind).toBe('rest')
+    expect(r.detail).toBe('1 session logged')
   })
 
   it('counts an activity as having trained, not just a lift', () => {

@@ -140,12 +140,12 @@ export function recommend(state, now = new Date()) {
   // Already trained today. Nothing else is offered, and the detail says what you did rather
   // than what is missing — the card is a suggestion for an empty day, not a prompt for a
   // second session. The reason line does NOT repeat that it was logged: the detail directly
-  // above it already says so, and more precisely. Only what fills a target counts as having
-  // trained: a walk logged this morning, or an extra session, does not take the day's
-  // session off the card.
-  if (today.liftsCounted + today.cardioCounted > 0) {
+  // above it already says so, and more precisely. Any lift counts as having trained, an extra
+  // session included — it fills no target, but it was a lift today. Cardio counts only when it
+  // fills a target: a walk logged this morning does not take the day's session off the card.
+  if (today.lifts + today.cardioCounted > 0) {
     const parts = []
-    if (today.liftsCounted > 0) parts.push(`${today.liftsCounted} ${today.liftsCounted === 1 ? 'session' : 'sessions'}`)
+    if (today.lifts > 0) parts.push(`${today.lifts} ${today.lifts === 1 ? 'session' : 'sessions'}`)
     if (today.cardioCounted > 0) parts.push(`${today.cardioCounted} ${today.cardioCounted === 1 ? 'activity' : 'activities'}`)
     return {
       ...rest('The rest of the day is yours.', `${parts.join(' · ')} logged`),

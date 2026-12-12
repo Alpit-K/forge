@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useStore, TRIM_SETS } from '../store.js'
 import { minutesLeft } from '../engine/session.js'
 import { getExercise, exerciseName } from '../lib/exercises.js'
@@ -22,8 +23,58 @@ export default function SessionOverview({ onClose, onEnd, onStart }) {
   const [swapping, setSwapping] = useState(null)
   const [adding, setAdding] = useState(false)
   const [coverage, setCoverage] = useState(false)
+  const [reordering, setReordering] = useState(false)
+  // The drag in progress: the row's index, where it would land, and how far the finger has
+  // moved. The ref holds the same numbers for the pointer handlers, which can fire before
+  // React has re-rendered with the last move.
+  const [drag, setDrag] = useState(null)
+  const dragRef = useRef(null)
+  const listRef = useRef(null)
 
   if (!active) return null
+
+  // Row positions are measured once, at the press — nothing else moves the list mid-drag.
+  // The row is clamped inside the card, whose `overflow: hidden` would clip it, and lands
+  // past every other row whose middle its own middle has crossed.
+  const gripDown = (i) => (e) => {
+    e.currentTarget.setPointerCapture(e.pointerId)
+    const rects = [...listRef.current.children].map((r) => r.getBoundingClientRect())
+    dragRef.current = { startY: e.clientY, from: i, to: i, dy: 0, h: rects[i].height, rects }
+    setDrag({ ...dragRef.current })
+  }
+  const gripMove = (e) => {
+    const d = dragRef.current
+    if (!d) return
+    const r = d.rects[d.from]
+    const dy = Math.max(d.rects[0].top - r.top, Math.min(d.rects[d.rects.length - 1].bottom - r.bottom, e.clientY - d.startY))
+    const mid = (r.top + r.bottom) / 2 + dy
+    const to = d.rects.filter((x, j) => j !== d.from && (x.top + x.bottom) / 2 < mid).length
+    dragRef.current = { ...d, dy, to }
+    setDrag({ ...dragRef.current })
+  }
+  // The drop. The browser times a transition by the style in force BEFORE a change, so
+  // dropping the transition in the same render as the offsets slid each row back from where
+  // it already sat. The class comes off first and a layout read makes it take effect; then the
+  // new order and the cleared offsets land in one commit, never a frame of old offsets on the
+  // new order.
+  const gripUp = (commit) => () => {
+    const d = dragRef.current
+    dragRef.current = null
+    listRef.current.classList.remove('is-dragging')
+    void listRef.current.offsetHeight
+    flushSync(() => {
+      setDrag(null)
+      if (d && commit && d.to !== d.from) useStore.getState().moveExercise(d.from, d.to)
+    })
+  }
+  // Where row j sits while another is dragged over it: one dragged row's height out of the way.
+  const shiftOf = (j) => {
+    if (!drag) return 0
+    if (j === drag.from) return drag.dy
+    if (drag.from < drag.to && j > drag.from && j <= drag.to) return -drag.h
+    if (drag.to < drag.from && j >= drag.to && j < drag.from) return drag.h
+    return 0
+  }
 
   const jump = (i) => {
     useStore.getState().goToExercise(i)
@@ -45,13 +96,28 @@ export default function SessionOverview({ onClose, onEnd, onStart }) {
         compact
         title={active.templateName}
         actions={
-          <button type="button" className="btn" onClick={onEnd || onClose}>
-            {onEnd ? 'End' : 'Done'}
-          </button>
+          // Reordering takes the bar to itself, as an edit mode does: its Done would otherwise
+          // sit beside the overview's own Done, which closes the screen.
+          reordering ? (
+            <button type="button" className="btn" onClick={() => setReordering(false)}>
+              Done
+            </button>
+          ) : (
+            <>
+              {active.exercises.length > 1 && (
+                <button type="button" className="btn" onClick={() => setReordering(true)}>
+                  Reorder
+                </button>
+              )}
+              <button type="button" className="btn" onClick={onEnd || onClose}>
+                {onStart ? 'Cancel' : onEnd ? 'End' : 'Done'}
+              </button>
+            </>
+          )
         }
       />
       <div className="screen-body">
-        <div className="list">
+        <div className={`list${drag ? ' is-dragging' : ''}`} ref={listRef}>
           {active.exercises.map((ex, i) => {
             const def = getExercise(ex.exerciseId, customEx)
             const done = ex.performed.filter((s) => s.done).length
@@ -64,8 +130,40 @@ export default function SessionOverview({ onClose, onEnd, onStart }) {
                 : done === total
                   ? 'Complete'
                   : `In progress · ${done}/${total}`
+            // Keyed by exercise, which the one-entry-per-exercise guard keeps unique, so a
+            // reordered row keeps its own DOM node and thumbnail.
+            if (reordering) {
+              const shift = shiftOf(i)
+              return (
+                <div
+                  className="row"
+                  key={ex.exerciseId}
+                  data-dragging={drag?.from === i || undefined}
+                  style={shift ? { transform: `translateY(${shift}px)` } : undefined}
+                >
+                  <div className="row-jump">
+                    <Thumb exercise={def} />
+                    <div className="row-label">
+                      <div className="title">{exerciseName(def)}</div>
+                      <div className="subtitle tnum">{status}</div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="row-grip"
+                    aria-label={`Drag to move ${exerciseName(def)}`}
+                    onPointerDown={gripDown(i)}
+                    onPointerMove={gripMove}
+                    onPointerUp={gripUp(true)}
+                    onPointerCancel={gripUp(false)}
+                  >
+                    <Icon name="grip" size={16} />
+                  </button>
+                </div>
+              )
+            }
             return (
-              <div className="row" key={i}>
+              <div className="row" key={ex.exerciseId}>
                 <button type="button" className="row-jump" onClick={() => (onStart ? setRowIdx(i) : jump(i))}>
                   <Thumb exercise={def} />
                   <div className="row-label">

@@ -580,7 +580,7 @@ function SummaryView({ summary, onDone }) {
         const effectiveId = swaps[t.exerciseId] || t.exerciseId
         const did = slotResult(summary.log, t.exerciseId, effectiveId)
         // No change across a swap: the slot reverts next session, so the two weights belong
-        // to two different lifts. Nothing is shown rather than a number that reads as progress.
+        // to two different lifts.
         const change =
           !did || did.swapped || did.weightKg == null || target.weightKg == null
             ? null
@@ -666,9 +666,16 @@ function SummaryView({ summary, onDone }) {
               <Fragment key={r.id}>
               <Row
                 title={r.name}
-                subtitle={r.inPlaceOf ? `In place of ${r.inPlaceOf}` : null}
+                // A swapped row's target is the planned lift's, which returns next session: said
+                // in words under the name, never in the value column, where it read as this
+                // lift's next weight and its arrow as progress from today's.
+                subtitle={
+                  r.inPlaceOf
+                    ? `In place of ${r.inPlaceOf} · back next time${r.target.weightKg != null ? ` at ${r.target.weightKg}\u00a0kg` : ''}`
+                    : null
+                }
                 value={
-                  r.target && (
+                  r.target && !r.inPlaceOf && (
                     <span className="lifted-next">
                       <span className="prog-target">{r.target.weightKg != null ? `${r.target.weightKg} kg` : 'First time'}</span>
                       {/* The glyph sits with the change, not the weight: a minus beside
@@ -947,6 +954,17 @@ function WorkoutFlow({ onFinish }) {
   // re-disables it on the next render.
   const canFinish = !active.freeform || active.exercises.some((e) => e.performed.some((s) => s.done))
 
+  // Abandoning ends the workout as surely as finishing does, so an update held back for it has
+  // to be released here too — otherwise it waits for the next session you actually finish.
+  const abandon = () => {
+    store().abandonWorkout()
+    requestReloadIfIdle()
+  }
+
+  // Before Start there is no workout to finish or abandon, only a list being built: Cancel
+  // leaves at once while it is empty, and asks once there are picks to lose.
+  const cancelBuild = () => (active.exercises.length === 0 ? abandon() : setEndSheet(true))
+
   const overviewButton = (
     <button type="button" className="btn" onClick={() => setOverview(true)} aria-label="Session overview">
       <Icon name="list" size={20} />
@@ -1006,33 +1024,30 @@ function WorkoutFlow({ onFinish }) {
       {endSheet && (
         <ActionSheet
           onClose={() => setEndSheet(false)}
-          actions={[
-            { label: 'Finish Workout', disabled: !canFinish, onClick: finish },
-            {
-              label: 'Abandon Workout',
-              destructive: true,
-              // Abandoning ends the workout as surely as finishing does, so an update held
-              // back for it has to be released here too — otherwise it waits for the next
-              // session you actually finish.
-              onClick: () => {
-                store().abandonWorkout()
-                requestReloadIfIdle()
-              },
-            },
-          ]}
+          actions={
+            active.building
+              ? [{ label: 'Discard Workout', destructive: true, onClick: abandon }]
+              : [
+                  { label: 'Finish Workout', disabled: !canFinish, onClick: finish },
+                  { label: 'Abandon Workout', destructive: true, onClick: abandon },
+                ]
+          }
         />
       )}
     </>
   )
 
   // A custom workout is built before it starts. While `building`, the session overview is the
-  // whole screen — adds land in its list, its "End" opens this flow's end sheet, and its
-  // Start button is what hands over to the logger. `!current` keeps an empty custom workout
-  // stored before `building` existed on this screen rather than in a logger with no exercise.
+  // whole screen — adds land in its list, its "Cancel" discards the build, and its Start
+  // button is what hands over to the logger. `!current` keeps an empty custom workout stored
+  // before `building` existed on this screen rather than in a logger with no exercise.
   if (active.building || !current) {
     return (
       <>
-        <SessionOverview onEnd={() => setEndSheet(true)} onStart={active.building ? () => store().beginFreeWorkout() : undefined} />
+        <SessionOverview
+          onEnd={active.building ? cancelBuild : () => setEndSheet(true)}
+          onStart={active.building ? () => store().beginFreeWorkout() : undefined}
+        />
         {sheets}
       </>
     )

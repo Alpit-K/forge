@@ -601,6 +601,19 @@ export function createStore(storage) {
       })
     },
 
+    // Mid-workout reorder, session-only — the plan keeps its order. It renumbers rather than
+    // moves: currentIndex follows the exercise you are on, so that exercise and its rest stay.
+    moveExercise(from, to) {
+      set((s) => {
+        if (!s.active || from === to) return {}
+        const current = s.active.exercises[s.active.currentIndex]
+        const exercises = [...s.active.exercises]
+        const [moved] = exercises.splice(from, 1)
+        exercises.splice(to, 0, moved)
+        return { active: { ...s.active, exercises, currentIndex: exercises.indexOf(current) } }
+      })
+    },
+
     finishWorkout() {
       const s = get()
       if (!s.active) return null

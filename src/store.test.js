@@ -784,6 +784,26 @@ describe('in-session actions added by the sweep', () => {
     useStore.getState().doLater()
     expect(useStore.getState().active.currentIndex).toBe(0)
   })
+
+  // A reorder renumbers; it does not move you. The exercise you are on stays current and keeps
+  // its rest, wherever it lands.
+  it('reorders without changing the exercise you are on or its rest', () => {
+    const useStore = three()
+    useStore.setState((s) => ({ active: { ...s.active, currentIndex: 1, restStartedAt: 'x', restDuration: 90 } }))
+    useStore.getState().moveExercise(1, 2)
+    let a = useStore.getState().active
+    expect(a.exercises.map((e) => e.exerciseId)).toEqual(['0043', '0032', '0739'])
+    expect(a.currentIndex).toBe(2)
+    expect(a.restStartedAt).toBe('x')
+    useStore.getState().moveExercise(2, 0)
+    a = useStore.getState().active
+    expect(a.exercises.map((e) => e.exerciseId)).toEqual(['0739', '0043', '0032'])
+    expect(a.currentIndex).toBe(0)
+    useStore.getState().moveExercise(2, 1)
+    a = useStore.getState().active
+    expect(a.exercises.map((e) => e.exerciseId)).toEqual(['0739', '0032', '0043'])
+    expect(a.currentIndex).toBe(0)
+  })
 })
 
 describe('setSkipReason', () => {

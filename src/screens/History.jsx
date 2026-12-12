@@ -1,21 +1,20 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../store.js'
 import {
-  blockWeightChanges,
   exerciseHistory,
-  heaviestDone,
+  changeFromPrevious,
   totalVolume,
   setsCompleted,
   durationSeconds,
-  sessionsDone,
-  customSessions,
-  extraSessions,
+  blockSummary,
   isBlockComplete,
   SKIP_REASONS,
 } from '../engine/session.js'
-import { groupByDay, monthDays } from '../engine/week.js'
+import { monthDays } from '../engine/week.js'
+import { buildTimeline } from '../engine/timeline.js'
 import { getExercise, exerciseName } from '../lib/exercises.js'
 import {
+  fmtChange,
   fmtDate,
   fmtDateTime,
   fmtDayHeading,
@@ -44,15 +43,6 @@ import Icon from '../components/Icon.jsx'
 import Settings from './Settings.jsx'
 import { exportBackup, countSessionsSince } from '../lib/backup.js'
 
-// The timeline is one merged stream. A workout timestamps as `finishedAt` and an activity
-// as `at`; normalising here is the only place that asymmetry has to be handled.
-function mergeItems(workouts, activities) {
-  return [
-    ...workouts.map((w) => ({ kind: 'workout', at: w.finishedAt, data: w })),
-    ...activities.map((a) => ({ kind: 'activity', at: a.at, data: a })),
-  ]
-}
-
 // The filter vocabulary. `null` is "All"; `'workout'` isolates lift sessions; each activity
 // type id isolates that activity. The glyph is the same picture the row the filter produces
 // already draws, so a chip and its results read as one thing.
@@ -62,69 +52,11 @@ const FILTERS = [
   ...ACTIVITY_TYPES.map((t) => ({ id: t.id, label: t.label, icon: t.id })),
 ]
 
-function matchesFilter(item, filter) {
-  if (filter == null) return true
-  if (filter === 'workout') return item.kind === 'workout'
-  return item.kind === 'activity' && item.data.type === filter
-}
-
 function filterLabel(filter) {
   if (filter == null) return null
   if (filter === 'workout') return 'workouts'
   const t = ACTIVITY_TYPES.find((x) => x.id === filter)
   return t ? t.plural.toLowerCase() : null
-}
-
-// Blocks still hold their workouts, because the weight-change summary needs them together.
-// They are no longer the timeline's structure — just the source for the summary rows the
-// walk below drops in at each boundary.
-function blockWorkouts(workouts) {
-  const map = new Map()
-  for (const w of workouts) {
-    if (!map.has(w.blockIndex)) map.set(w.blockIndex, [])
-    map.get(w.blockIndex).push(w)
-  }
-  return map
-}
-
-// One flat, ordered list of everything the timeline draws. Walking newest to oldest, the
-// moment an item belongs to a finished block the walk was not already in, that block's
-// summary goes above its newest item — the point where it ended, which is where a
-// retrospective belongs. The summary is the block being entered, never the one being left:
-// labelling it with the one left put the current block's name above the previous block's
-// sessions. The current block never gets one, because it has not ended.
-function timelineRows(days, currentBlock, includeBlocks = true) {
-  const rows = []
-  let prevBlock = null
-  // A run is the items between two boundaries. A block marker interrupting a day ends the
-  // run, which is correct — the two sides of it belong to different blocks.
-  let run = null
-  for (const day of days) {
-    run = null
-    // The heading waits for the day's first item, so a block that ended on the day before
-    // puts its marker ABOVE this day's heading rather than between the heading and its
-    // items. A marker in the middle of a day repeats the heading below it.
-    let headed = false
-    for (const item of day.items) {
-      const block = item.data.blockIndex
-      if (includeBlocks && block !== prevBlock && block !== currentBlock) {
-        run = null
-        headed = false
-        rows.push({ type: 'block', key: `block-${block}`, blockIndex: block })
-      }
-      prevBlock = block
-      if (!headed) {
-        headed = true
-        rows.push({ type: 'day', key: `day-${day.key}-${block}`, date: day.date, blockIndex: block })
-      }
-      if (!run) {
-        run = { type: 'items', key: `items-${item.data.id}`, items: [] }
-        rows.push(run)
-      }
-      run.items.push(item)
-    }
-  }
-  return rows
 }
 
 function BackupBanner({ onExport, onDismiss }) {
@@ -151,22 +83,19 @@ function BackupBanner({ onExport, onDismiss }) {
 // block is actually for: what moved across it. That list is one line per exercise and sits
 // in the middle of the stream, so it opens on a tap rather than pushing the older sessions
 // down; the heading and dates stay, so a closed block still says what and when.
-function BlockMarker({ blockIndex, workouts, activityCount }) {
+function BlockMarker({ blockIndex, summary: block }) {
   const customEx = useStore((s) => s.customEx)
-  const plan = useStore((s) => s.plan)
-  const swaps = useStore((s) => s.swaps)
   const [open, setOpen] = useState(false)
-  const changes = blockWeightChanges(workouts, plan, swaps)
-  const extra = extraSessions(workouts, blockIndex)
-  const first = workouts[0]
-  const last = workouts[workouts.length - 1]
+  const { changes } = block
+  const activityCount = fmtActivityCount(block.activities)
   const summary = (
     <>
       <div className="block-marker-head">
         <span className="block-marker-title">Block {blockIndex + 1}</span>
         <span className="block-marker-count tnum">
-          {sessionsDone(workouts, blockIndex)} sessions
-          {extra > 0 && ` · ${extra} extra`}
+          {block.sessions} sessions
+          {block.custom > 0 && ` · ${block.custom} custom`}
+          {block.extra > 0 && ` · ${block.extra} extra`}
           {activityCount ? ` · ${activityCount}` : ''}
           {changes.length > 0 && (
             <span className={open ? 'filter-chevron open' : 'filter-chevron'}>
@@ -175,9 +104,9 @@ function BlockMarker({ blockIndex, workouts, activityCount }) {
           )}
         </span>
       </div>
-      {first && last && (
+      {block.startedAt && (
         <div className="block-marker-dates tnum">
-          {fmtDate(first.startedAt)} – {fmtDate(last.finishedAt)}
+          {fmtDate(block.startedAt)} – {fmtDate(block.finishedAt)}
         </div>
       )}
     </>
@@ -292,17 +221,11 @@ function ActivityRow({ activity, onSelect }) {
 }
 
 // The change from the previous session of the same exercise, worded as the finish summary
-// words it. Read from this session's place in the exercise's history, so an old workout
-// compares against the one before it rather than against today.
-function changeFromPrevious(history, finishedAt, topWeight) {
-  const i = history.findIndex((h) => h.at === finishedAt)
-  if (i < 1 || topWeight == null) return null
-  const diff = Math.round((topWeight - history[i - 1].topWeight) * 100) / 100
-  return (
-    <span className={`delta${diff > 0 ? ' up' : diff < 0 ? ' down' : ''}`}>
-      {diff === 0 ? 'Held' : `${diff > 0 ? '+' : '−'}${Math.abs(diff)} kg`}
-    </span>
-  )
+// words it.
+function ChangeCell({ change }) {
+  if (change == null) return null
+  const c = fmtChange(change)
+  return <span className={`delta${c.direction ? ` ${c.direction}` : ''}`}>{c.text}</span>
 }
 
 function WorkoutDetail({ workout, onClose, onDelete, onEditTimes, onOpenExercise }) {
@@ -330,7 +253,7 @@ function WorkoutDetail({ workout, onClose, onDelete, onEditTimes, onOpenExercise
               thumb={ex && <Thumb exercise={ex} />}
               title={exerciseName(ex)}
               subtitle={skipped && `Not done · ${skipped.label}`}
-              value={changeFromPrevious(history, workout.finishedAt, heaviestDone(entry.sets))}
+              value={<ChangeCell change={changeFromPrevious(history, workout.id)} />}
               chevron={Boolean(ex)}
               onClick={ex ? () => onOpenExercise(ex) : undefined}
             />
@@ -373,26 +296,6 @@ function WorkoutDetail({ workout, onClose, onDelete, onEditTimes, onOpenExercise
       </button>
     </Sheet>
   )
-}
-
-// The timeline's days share one card until a block boundary, which breaks the card for the
-// block's summary. A card per day was seven floating boxes for a week, most holding one row.
-function cardsBetweenBlocks(rows) {
-  const out = []
-  let card = null
-  for (const row of rows) {
-    if (row.type === 'block') {
-      card = null
-      out.push(row)
-    } else {
-      if (!card) {
-        card = { type: 'card', key: `card-${row.key}`, rows: [] }
-        out.push(card)
-      }
-      card.rows.push(row)
-    }
-  }
-  return out
 }
 
 const DOW = ['M', 'T', 'W', 'T', 'F', 'S', 'S']
@@ -480,28 +383,13 @@ function MonthCalendar({ workouts, activities, onPick }) {
   )
 }
 
-// The timeline's segments with every finished block but the open ones reduced to its marker.
-// A segment belongs to the block marker above it; segments above the first marker are the
-// current block's and always show. Nothing here touches the data — it only stops drawing.
-function collapseOldBlocks(segments, isOpen) {
-  const out = []
-  let hiding = false
-  for (const seg of segments) {
-    if (seg.type === 'block') {
-      hiding = !isOpen(seg.blockIndex)
-      out.push({ ...seg, collapsed: hiding })
-    } else if (!hiding) {
-      out.push(seg)
-    }
-  }
-  return out
-}
-
 export default function History() {
   const workouts = useStore((s) => s.workouts)
   const activities = useStore((s) => s.activities)
   const progress = useStore((s) => s.progress)
-  const sessionCount = useStore((s) => s.plan.sessionCount)
+  const plan = useStore((s) => s.plan)
+  const swaps = useStore((s) => s.swaps)
+  const sessionCount = plan.sessionCount
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [detailId, setDetailId] = useState(null)
   const [deleteId, setDeleteId] = useState(null)
@@ -522,22 +410,16 @@ export default function History() {
   // has landed. A ref, not state: it schedules nothing and draws nothing.
   const jumpTo = useRef(null)
 
-  const items = useMemo(
-    () => mergeItems(workouts, activities).filter((item) => matchesFilter(item, filter)),
-    [workouts, activities, filter],
-  )
-  const rows = useMemo(
-    () => timelineRows(groupByDay(items), progress.blockIndex, filter == null),
-    [items, filter, progress.blockIndex],
+  const { items, days, segments, isOpen } = useMemo(
+    () => buildTimeline(workouts, activities, { filter, currentBlock: progress.blockIndex, openBlocks }),
+    [workouts, activities, filter, progress.blockIndex, openBlocks],
   )
   // The calendar shows what the timeline shows, filter included.
   const calWorkouts = useMemo(() => items.filter((i) => i.kind === 'workout').map((i) => i.data), [items])
   const calActivities = useMemo(() => items.filter((i) => i.kind === 'activity').map((i) => i.data), [items])
-  const newestFinished = rows.find((r) => r.type === 'block')?.blockIndex
-  const isOpen = (blockIndex) => blockIndex === newestFinished || openBlocks.has(blockIndex)
 
   const pickDay = (date) => {
-    const day = rows.find((r) => r.type === 'day' && r.date.getTime() === date.getTime())
+    const day = days.find((d) => d.date.getTime() === date.getTime())
     if (!day) return
     setCalendarOpen(false)
     if (day.blockIndex !== progress.blockIndex && !isOpen(day.blockIndex)) {
@@ -558,15 +440,13 @@ export default function History() {
     jumpTo.current = null
     if (el) el.scrollIntoView({ block: 'start' })
   })
-  const byBlock = useMemo(() => blockWorkouts(workouts), [workouts])
-  const blockDone = sessionsDone(workouts, progress.blockIndex)
-  const blockCustom = customSessions(workouts, progress.blockIndex)
-  const blockExtra = extraSessions(workouts, progress.blockIndex)
-  const activityCounts = useMemo(() => {
-    const map = new Map()
-    for (const a of activities) map.set(a.blockIndex, (map.get(a.blockIndex) || 0) + 1)
-    return map
-  }, [activities])
+  // Each block summarised once per change to the logs, however often its marker draws.
+  const summaries = useMemo(() => {
+    const blocks = new Set([progress.blockIndex, ...workouts.map((w) => w.blockIndex), ...activities.map((a) => a.blockIndex)])
+    return new Map([...blocks].map((b) => [b, blockSummary({ workouts, activities, plan, swaps }, b)]))
+  }, [workouts, activities, plan, swaps, progress.blockIndex])
+  const summaryOf = (blockIndex) => summaries.get(blockIndex)
+  const thisBlock = summaryOf(progress.blockIndex)
 
   const doExport = () => exportBackup(useStore)
 
@@ -579,7 +459,7 @@ export default function History() {
         title="History"
         actions={
           <>
-            {rows.length > 0 && (
+            {days.length > 0 && (
               <button type="button" className="btn" aria-label="Calendar" onClick={() => setCalendarOpen(true)}>
                 <Icon name="calendar" size={22} />
               </button>
@@ -617,7 +497,7 @@ export default function History() {
           </div>
         )}
 
-        {rows.length === 0 ? (
+        {days.length === 0 ? (
           <div className="empty-state">
             <span className="empty-glyph"><Icon name="history" size={28} /></span>
             <p className="empty-title">
@@ -637,19 +517,19 @@ export default function History() {
                 happened. */}
             <Section>Block {progress.blockIndex + 1}</Section>
             <div className="block-lead tnum">
-              <ProgressRing fraction={blockDone / sessionCount} size={44} stroke={5} />
+              <ProgressRing fraction={thisBlock.sessions / sessionCount} size={44} stroke={5} />
               <span className="block-lead-figure">
-                {blockDone}
+                {thisBlock.sessions}
                 <span className="block-lead-of"> / {sessionCount}</span>
               </span>
               <span className="block-lead-caption">
-                sessions done{blockCustom > 0 && ` · ${blockCustom} custom`}
-                {blockExtra > 0 && ` · ${blockExtra} extra`}
+                sessions done{thisBlock.custom > 0 && ` · ${thisBlock.custom} custom`}
+                {thisBlock.extra > 0 && ` · ${thisBlock.extra} extra`}
               </span>
             </div>
             {/* A session forgotten in the gym counts toward the block like any other, so
                 there is nowhere to put one once the block is full. */}
-            {!isBlockComplete(blockDone, sessionCount) && (
+            {!isBlockComplete(thisBlock.sessions, sessionCount) && (
               <Group>
                 <Row title="Log a past workout" chevron onClick={() => setTimeSheet('new')} />
               </Group>
@@ -658,20 +538,16 @@ export default function History() {
                 where the walk crosses out of it. Days with nothing in them are absent
                 rather than drawn as rest: this is a record of what happened, and padding it
                 with what did not is how a log starts keeping score. */}
-            {collapseOldBlocks(cardsBetweenBlocks(rows), isOpen).map((seg) =>
+            {segments.map((seg) =>
               seg.type === 'block' ? (
                 <Fragment key={seg.key}>
-                  <BlockMarker
-                    blockIndex={seg.blockIndex}
-                    workouts={byBlock.get(seg.blockIndex) || []}
-                    activityCount={fmtActivityCount(activityCounts.get(seg.blockIndex) || 0)}
-                  />
+                  <BlockMarker blockIndex={seg.blockIndex} summary={summaryOf(seg.blockIndex)} />
                   {seg.collapsed && (
                     <Group>
                       <Row
                         title={`Show ${[
-                          fmtCount((byBlock.get(seg.blockIndex) || []).length, 'session'),
-                          fmtActivityCount(activityCounts.get(seg.blockIndex) || 0),
+                          fmtCount(summaryOf(seg.blockIndex).workouts.length, 'session'),
+                          fmtActivityCount(summaryOf(seg.blockIndex).activities),
                         ]
                           .filter(Boolean)
                           .join(' · ')}`}

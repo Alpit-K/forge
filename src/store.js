@@ -2,15 +2,8 @@ import { create } from 'zustand'
 import { createInitialState, hydrate } from './lib/seed.js'
 import { loadState, safeStorage, attachPersistence } from './lib/persistence.js'
 import { validateBackup, validatePlan } from './lib/backup.js'
-import {
-  nextTarget,
-  targetFor,
-  incrementFor,
-  findSlotFor,
-  findTemplateEntry,
-  weightLogs,
-} from './engine/progression.js'
-import { getExercise } from './lib/exercises.js'
+import { findSlotFor, findTemplateEntry } from './engine/progression.js'
+import { nextTarget, resolveTarget, UNPLANNED, NEW_EXERCISE_REST_SEC } from './engine/target.js'
 import {
   buildWorkoutLog,
   finishWorkout as reduceFinish,
@@ -27,10 +20,6 @@ import { acquireWakeLock, releaseWakeLock } from './lib/wakeLock.js'
 import { ensureAudioContext } from './lib/audio.js'
 
 export const STATE_KEY = 'forge_state_v1'
-
-// The rest an exercise starts with when it joins a plan session or a workout without a
-// plan slot. Every plan slot carries its own `restSec`, which is what the timer reads.
-const NEW_EXERCISE_REST_SEC = 90
 
 // What "Short on time" trims an unstarted exercise to.
 export const TRIM_SETS = 2
@@ -83,20 +72,12 @@ function plannedEntries(state, rotationIndex) {
   )
 }
 
-// An exercise with no plan slot takes the default prescription, and its target comes from
-// its own history through the same decision a swap uses — the add sheet shows that
-// history, so landing on "first time" beneath it contradicted the screen. An exercise with
-// nothing logged still comes back first-time, which is what targetFor returns.
-export const UNPLANNED = { sets: 3, repsMin: 8, repsMax: 12, restSec: NEW_EXERCISE_REST_SEC }
-
+// An exercise with no plan slot takes UNPLANNED, and its target comes from its own history
+// through the same decision a swap uses — the add sheet shows that history, so landing on
+// "first time" beneath it contradicted the screen. An exercise with nothing logged still
+// comes back first-time, which is what targetFor returns.
 function unplannedEntry(exerciseId, state) {
-  const rules = {
-    repsMin: UNPLANNED.repsMin,
-    repsMax: UNPLANNED.repsMax,
-    prescribed: UNPLANNED.sets,
-    increment: incrementFor(null, getExercise(exerciseId, state.customEx)),
-  }
-  return buildExerciseEntry(exerciseId, UNPLANNED, targetFor(exerciseId, rules, state.workouts))
+  return buildExerciseEntry(exerciseId, UNPLANNED, resolveTarget(state, exerciseId, UNPLANNED))
 }
 
 export function createStore(storage) {
@@ -527,17 +508,9 @@ export function createStore(storage) {
         // and progression would read only the first. Swapping an exercise onto itself hits
         // this too and is correctly a no-op.
         if (s.active.exercises.some((e) => e.exerciseId === newId)) return {}
-        const ex = getExercise(newId, s.customEx)
-        // The step belongs to the exercise, not the slot: one planned elsewhere keeps the
-        // incrementKg its own slot gives it, as addExerciseToActive does.
-        const home = findSlotFor(s.plan, s.swaps, newId)
-        const rules = {
-          repsMin: entry.repsMin,
-          repsMax: entry.repsMax,
-          prescribed: entry.sets,
-          increment: incrementFor(home && findTemplateEntry(s.plan, home.slotId, home.rotationIndex), ex),
-        }
-        const target = targetFor(newId, rules, weightLogs(s.workouts, s.plan, s.swaps, newId))
+        // The slot's prescription, the incoming exercise's step: one planned elsewhere keeps
+        // the incrementKg its own slot gives it, as addExerciseToActive does.
+        const target = resolveTarget(s, newId, entry)
         const fill = prefilledSets(entry.performed.length, target)
         return {
           active: {

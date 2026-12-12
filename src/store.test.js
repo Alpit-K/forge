@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import { createStore } from './store.js'
 import { createInitialState, seedPlan } from './lib/seed.js'
-import { FIRST_REASON, nextTarget } from './engine/progression.js'
+import { FIRST_REASON } from './engine/progression.js'
+import { nextTarget } from './engine/target.js'
 import { ensureAudioContext } from './lib/audio.js'
 import { acquireWakeLock } from './lib/wakeLock.js'
 

@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest'
 import {
-  nextTarget,
   findTemplateEntry,
   incrementFor,
   roundToIncrement,
@@ -11,6 +10,7 @@ import {
   findSlotFor,
   weightLogs,
 } from './progression.js'
+import { nextTarget } from './target.js'
 import { seedPlan } from '../lib/seed.js'
 
 function entry(exerciseId, overrides = {}) {

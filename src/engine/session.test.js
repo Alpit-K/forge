@@ -18,6 +18,7 @@ import {
   byFinish,
   blockWindow,
   blockWeightChanges,
+  changeFromPrevious,
 } from './session.js'
 import { createInitialState } from '../lib/seed.js'
 
@@ -131,13 +132,13 @@ describe('block completion', () => {
   // the block's sessions, so a bonus session cost a rotation day its turn.
   it('does not count an extra session toward the block', () => {
     const workouts = [
-      { blockIndex: 0, rotationIndex: 0 },
-      { blockIndex: 0, freeform: true, rotationIndex: null },
-      { blockIndex: 0, freeform: true, rotationIndex: null, extra: true },
+      { blockIndex: 0, rotationIndex: 0, entries: [] },
+      { blockIndex: 0, freeform: true, rotationIndex: null, entries: [] },
+      { blockIndex: 0, freeform: true, rotationIndex: null, extra: true, entries: [] },
     ]
     expect(sessionsDone(workouts, 0)).toBe(2)
-    expect(customSessions(workouts, 0)).toBe(1)
-    expect(extraSessions(workouts, 0)).toBe(1)
+    const b = blockSummary({ workouts }, 0)
+    expect([b.sessions, b.custom, b.extra]).toEqual([2, 1, 1])
   })
 
   it('carries the extra flag from the active workout onto the log', () => {
@@ -458,7 +459,7 @@ describe('blockWeightChanges', () => {
 })
 
 // ---- the sweep of 2026-11-10 ----
-import { blockOwed, minutesLeft, customSessions, extraSessions } from './session.js'
+import { blockOwed, minutesLeft, blockSummary } from './session.js'
 
 describe('blockOwed', () => {
   const slot = (exerciseId, sets = 3) => ({ exerciseId, sets, repsMin: 8, repsMax: 12, restSec: 90, incrementKg: null })
@@ -545,14 +546,34 @@ describe('minutesLeft', () => {
   })
 })
 
-describe('customSessions', () => {
-  it('counts the freeform logs of one block', () => {
-    const w = [
-      { blockIndex: 1, freeform: true },
-      { blockIndex: 1 },
-      { blockIndex: 2, freeform: true },
-    ]
-    expect(customSessions(w, 1)).toBe(1)
+describe('blockSummary', () => {
+  const s = (reps, weightKg) => ({ reps, weightKg, done: true })
+  const w = (blockIndex, startedAt, finishedAt, entries = [], extra = {}) => ({ blockIndex, startedAt, finishedAt, entries, ...extra })
+  const workouts = [
+    w(0, '2026-03-01T08:00:00.000Z', '2026-03-01T09:00:00.000Z'),
+    w(1, '2026-03-02T08:00:00.000Z', '2026-03-02T09:00:00.000Z', [{ exerciseId: '0043', sets: [s(8, 60)] }]),
+    w(1, '2026-03-04T08:00:00.000Z', '2026-03-04T08:30:00.000Z', [{ exerciseId: '0043', sets: [s(8, 62.5)] }], { freeform: true }),
+    w(2, '2026-03-05T08:00:00.000Z', '2026-03-05T09:00:00.000Z', [], { freeform: true }),
+  ]
+  const activities = [{ blockIndex: 1 }, { blockIndex: 1 }, { blockIndex: 2 }]
+
+  it("reads one block's logs and activities only", () => {
+    const b = blockSummary({ workouts, activities, plan: { rotation: [] } }, 1)
+    expect(b.workouts).toHaveLength(2)
+    expect([b.sessions, b.custom, b.extra, b.activities]).toEqual([2, 1, 0, 2])
+  })
+
+  it('spans the first start to the last finish, with the time and volume between', () => {
+    const b = blockSummary({ workouts, plan: { rotation: [] } }, 1)
+    expect([b.startedAt, b.finishedAt]).toEqual(['2026-03-02T08:00:00.000Z', '2026-03-04T08:30:00.000Z'])
+    expect(b.seconds).toBe(90 * 60)
+    expect(b.volume).toBe(980)
+    expect(b.changes).toEqual([{ exerciseId: '0043', first: 60, last: 62.5, firstReps: 8, lastReps: 8 }])
+  })
+
+  it('gives an empty block no dates', () => {
+    const b = blockSummary({ workouts, plan: { rotation: [] } }, 5)
+    expect([b.sessions, b.startedAt, b.finishedAt, b.changes]).toEqual([0, null, null, []])
   })
 })
 
@@ -570,5 +591,22 @@ describe('a set carries the time it was ticked into the log', () => {
       { reps: 10, weightKg: 60, done: false },
     ])
     expect('cut' in log.entries[0]).toBe(false)
+  })
+})
+
+describe('changeFromPrevious', () => {
+  const at = '2026-07-01T10:00:00.000Z'
+  const w = (id, finishedAt, weightKg) => ({ id, finishedAt, entries: [{ exerciseId: '0043', sets: [{ weightKg, reps: 8, done: true }] }] })
+
+  it('compares a session with the one before it, not with the latest', () => {
+    const h = exerciseHistory([w('a', at, 60), w('b', '2026-07-08T10:00:00.000Z', 62.5), w('c', '2026-07-15T10:00:00.000Z', 70)], '0043')
+    expect(changeFromPrevious(h, 'b')).toBe(2.5)
+    expect(changeFromPrevious(h, 'a')).toBeNull()
+  })
+
+  // Past workouts entered with the same date, start and length share a finish time.
+  it('finds the session by id when two share a finish time', () => {
+    const h = exerciseHistory([w('a', at, 60), w('b', at, 65)], '0043')
+    expect(changeFromPrevious(h, 'b')).toBe(5)
   })
 })

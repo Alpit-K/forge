@@ -1,5 +1,3 @@
-import { getExercise } from '../lib/exercises.js'
-
 // Double progression. Pure function of logged history plus the template. No stored state,
 // no counters.
 
@@ -164,14 +162,15 @@ function earnsAdvance(entry, base, repsMin, repsMax, prescribed) {
   return { statuses, allTop, withinOneRep, reps, atBase, repsEarned, earned: repsEarned && atBase === prescribed }
 }
 
-const kg = (weight) => Math.round(weight * 100) / 100
+// Weights to the gram: float arithmetic turns 22.5 + 2.5 into 25.000000000000004.
+export const roundKg = (weight) => Math.round(weight * 100) / 100
 
 // 5% off in whole increments counted from the weight actually lifted, never fewer than
 // one. Counting from the base rather than rounding onto the increment's grid keeps a weight
 // that is off that grid — 22.5 kg on a 5 kg step — on the weights its own kit has.
 function deloadFrom(base, increment) {
   const drop = -roundToIncrement(-base * 0.05, increment)
-  return kg(base - Math.max(drop, increment))
+  return roundKg(base - Math.max(drop, increment))
 }
 
 // What the scheme asks for after the session at `index`. This is the whole of the
@@ -191,7 +190,7 @@ function stepAfter(history, index, exerciseId, rules, userMoved) {
       kind: 'advance',
       // Exactly one increment on the weight lifted. Rounding the sum onto the increment's
       // grid turned 2.5 + 5 into 10 and 22.5 + 5 into 30.
-      weightKg: kg(base + increment),
+      weightKg: roundKg(base + increment),
       base,
       entry,
       advance,
@@ -245,10 +244,9 @@ export function ownWeightStart(exerciseId, rules, workouts = []) {
   return Math.max(0, userMovedWeights(history, exerciseId, rules).lastIndexOf(true))
 }
 
-// The progression decision against an explicit prescription, for the exercise actually
-// performed. nextTarget reads that prescription out of the plan; a mid-workout swap
-// carries the slot's own and has no template of its own to look up, so the history half
-// lives here and both callers share it rather than keeping a second copy of the decision.
+// The progression decision against an explicit prescription and evidence, for the exercise
+// actually performed. Callers outside the engine go through target.js, which works out the
+// step and the evidence; this takes them ready-made so the rules can be tested on their own.
 export function targetFor(exerciseId, rules, workouts = []) {
   const { repsMin, repsMax, prescribed, increment } = rules
 
@@ -315,23 +313,4 @@ export function targetFor(exerciseId, rules, workouts = []) {
   else reason = `Holding — you got ${repsList ? `${repsList} reps` : 'fewer reps'} last session`
 
   return { ...target, kind: 'hold', reason }
-}
-
-// Compute the next target for a plan slot. `exerciseId` is the plan's slot id; a
-// permanent swap is resolved internally. `rotationIndex` picks the prescription
-// when the same exercise is slotted into more than one session with different rep ranges.
-export function nextTarget(exerciseId, state, rotationIndex = null) {
-  const { plan, workouts = [], swaps = {}, customEx = [] } = state
-  const effectiveId = swaps[exerciseId] || exerciseId
-  const template = findTemplateEntry(plan, exerciseId, rotationIndex)
-  if (!template) return null
-
-  const ex = getExercise(effectiveId, customEx)
-  const rules = {
-    repsMin: template.repsMin,
-    repsMax: template.repsMax,
-    prescribed: template.sets,
-    increment: incrementFor(template, ex),
-  }
-  return targetFor(effectiveId, rules, weightLogs(workouts, plan, swaps, effectiveId))
 }

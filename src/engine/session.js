@@ -1,7 +1,7 @@
 // Pure session mechanics: building a WorkoutLog, finishing, block completion, and the
 // summary numbers. No stored state, no counters.
 
-import { isWeightEvidence } from './progression.js'
+import { isWeightEvidence, roundKg } from './progression.js'
 
 export function buildWorkoutLog(active, finishedAt) {
   return {
@@ -72,15 +72,28 @@ export function sessionsDone(workouts, blockIndex) {
   return workouts.filter((w) => w.blockIndex === blockIndex && !w.extra).length
 }
 
-// How many of the block's counted sessions were custom ones, so a block can end before each
-// rotation day has had its turns — this is the number that says why.
-export function customSessions(workouts, blockIndex) {
-  return workouts.filter((w) => w.blockIndex === blockIndex && w.freeform && !w.extra).length
-}
-
-// The block's extra sessions — logged in it, counted by none of its session figures.
-export function extraSessions(workouts, blockIndex) {
-  return workouts.filter((w) => w.blockIndex === blockIndex && w.extra).length
+// One block's figures — the one place a block is summarised, read by the block-complete
+// screen, History's markers and current-block header, and the coverage sheet. `state` needs
+// `workouts`, `plan` and `swaps`; `activities` is optional (the store's state will do).
+// - `sessions` counts toward the block (sessionsDone); `custom` is how many of those were
+//   custom, the number that says why a block ended before each day had its turns; `extra`
+//   is logged in the block and counted by neither.
+// - `startedAt`/`finishedAt` span its logs, which are stored in finish order.
+// - `changes` is blockWeightChanges over its logs.
+export function blockSummary({ workouts, activities = [], plan, swaps = {} }, blockIndex) {
+  const logs = workouts.filter((w) => w.blockIndex === blockIndex)
+  return {
+    workouts: logs,
+    sessions: sessionsDone(logs, blockIndex),
+    custom: logs.filter((w) => w.freeform && !w.extra).length,
+    extra: logs.filter((w) => w.extra).length,
+    activities: activities.filter((a) => a.blockIndex === blockIndex).length,
+    startedAt: logs.length ? logs[0].startedAt : null,
+    finishedAt: logs.length ? logs[logs.length - 1].finishedAt : null,
+    seconds: logs.reduce((n, w) => n + durationSeconds(w.startedAt, w.finishedAt), 0),
+    volume: logs.reduce((n, w) => n + totalVolume(w.entries), 0),
+    changes: blockWeightChanges(logs, plan, swaps),
+  }
 }
 
 // The workouts list is kept in finish order, and that is load-bearing: progression and
@@ -269,6 +282,7 @@ export function exerciseHistory(workouts, exerciseId) {
     const done = entry.sets.filter((s) => s && s.done)
     if (done.length === 0) continue
     out.push({
+      id: w.id,
       at: w.finishedAt,
       templateName: w.templateName,
       sets: done,
@@ -276,6 +290,16 @@ export function exerciseHistory(workouts, exerciseId) {
     })
   }
   return out
+}
+
+// One session's change in heaviest weight from the session before it, in an exercise's
+// history, or null — read from that session's own place, so an old workout compares against
+// the one before it rather than against today. Found by the workout's id: two past workouts
+// entered with the same date, start and length share a finish time to the millisecond.
+export function changeFromPrevious(history, workoutId) {
+  const i = history.findIndex((h) => h.id === workoutId)
+  if (i < 1 || history[i].topWeight == null || history[i - 1].topWeight == null) return null
+  return roundKg(history[i].topWeight - history[i - 1].topWeight)
 }
 
 // strength-block-2's rule, made visible while the block runs rather than found in the export

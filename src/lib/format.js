@@ -1,3 +1,11 @@
+// A weight change between two sessions, stated rather than celebrated — "Held" is what most
+// sessions do, not a failure. `change` is already rounded (roundKg); the direction is for
+// the class, never the only carrier of it, because the sign is in the text.
+export function fmtChange(change) {
+  if (change === 0) return { text: 'Held', direction: null }
+  return { text: `${change > 0 ? '+' : '−'}${Math.abs(change)} kg`, direction: change > 0 ? 'up' : 'down' }
+}
+
 // A span of training too long to read in minutes — a block's total. Whole minutes, and the
 // hours split out only once there is one.
 export function fmtHoursMinutes(sec) {

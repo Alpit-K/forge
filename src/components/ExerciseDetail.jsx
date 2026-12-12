@@ -1,6 +1,7 @@
 import { useStore } from '../store.js'
 import { exerciseHistory, exerciseStats } from '../engine/session.js'
-import { nextTarget, findSlotFor } from '../engine/progression.js'
+import { findSlotFor } from '../engine/progression.js'
+import { nextTarget } from '../engine/target.js'
 import { weightHint } from '../lib/exercises.js'
 import { fmtDate } from '../lib/format.js'
 import { ExerciseMedia } from './ExerciseImage.jsx'

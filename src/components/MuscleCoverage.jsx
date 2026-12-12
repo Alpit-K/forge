@@ -3,7 +3,7 @@ import { useStore } from '../store.js'
 import BODY from '../data/body.json'
 import { PARTS } from '../lib/body.js'
 import { MUSCLE_GROUPS, INDIRECT_CREDIT, coverageDone, coveragePlanned, coverageRates, coverageLevels } from '../engine/muscles.js'
-import { sessionsDone, customSessions, extraSessions } from '../engine/session.js'
+import { blockSummary } from '../engine/session.js'
 import { getExercise, exerciseName } from '../lib/exercises.js'
 import Icon from './Icon.jsx'
 import { Row } from './List.jsx'
@@ -145,9 +145,7 @@ export default function MuscleCoverage({ onAdd }) {
   const done = coverageDone(inWindow, customEx)
   const isCurrent = !all && block === current
   const planned = isCurrent ? coveragePlanned(plan, swaps, customEx) : null
-  const sessions = sessionsDone(workouts, block)
-  const custom = customSessions(workouts, block)
-  const extra = extraSessions(workouts, block)
+  const { sessions, custom, extra } = blockSummary({ workouts, plan, swaps }, block)
   const rates = planned ? null : coverageRates(done, inWindow)
   const firstBlock = Math.min(current, ...workouts.map((w) => w.blockIndex))
   const inWorkout = new Set(active ? active.exercises.map((e) => e.exerciseId) : [])

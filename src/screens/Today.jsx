@@ -1,21 +1,17 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import { useStore, UNPLANNED } from '../store.js'
-import { nextTarget, targetFor, findSlotFor, weightLogs } from '../engine/progression.js'
+import { useStore } from '../store.js'
+import { roundKg } from '../engine/progression.js'
+import { finishRows, previousSession } from '../engine/summary.js'
+import { nextTarget, targetAfterSession } from '../engine/target.js'
 import {
-  buildWorkoutLog,
-  blockWeightChanges,
+  blockSummary,
   lastDoneByRotation,
   heaviestDone,
-  slotResult,
   sessionsDone,
-  customSessions,
-  extraSessions,
   isBlockComplete,
   nextUnfinished,
   typicalMinutes,
   setsCompleted,
-  totalVolume,
-  durationSeconds,
   blockOwed,
   SKIP_REASONS,
 } from '../engine/session.js'
@@ -38,7 +34,7 @@ import BlockCountRow from '../components/BlockCountRow.jsx'
 import { requestReloadIfIdle } from '../lib/update.js'
 import { announce } from '../lib/announce.js'
 import Icon from '../components/Icon.jsx'
-import { fmtDate, fmtGreeting, fmtAgo, fmtActivityCount, fmtCount, fmtDistance, fmtBlockChange, fmtHoursMinutes, fmtHr } from '../lib/format.js'
+import { fmtChange, fmtDate, fmtGreeting, fmtAgo, fmtActivityCount, fmtCount, fmtDistance, fmtBlockChange, fmtHoursMinutes, fmtHr } from '../lib/format.js'
 
 export default function Today() {
   const active = useStore((s) => s.active)
@@ -94,7 +90,7 @@ function leadTarget(state, rotationIndex) {
 function shortTarget(target) {
   if (target.kind === 'first') return 'First time'
   const last = heaviestDone(target.lastSets)
-  const diff = last != null && target.weightKg != null ? Math.round((target.weightKg - last) * 100) / 100 : 0
+  const diff = last != null && target.weightKg != null ? roundKg(target.weightKg - last) : 0
   if (diff > 0) return `Up ${diff} kg`
   if (diff < 0) return `Down ${Math.abs(diff)} kg`
   return 'Hold'
@@ -544,26 +540,19 @@ function setsLine(sets) {
   return groups.map((g) => (g.w != null ? `${g.w} kg × ${g.reps.join(', ')}` : `${g.reps.join(', ')} reps`)).join(' · ')
 }
 
-// Post-workout. The progression list is computed from state AFTER the log is saved, so it
-// is the real next target for each slot — the same nextTarget() the next session will use,
-// not a copy of it. Reads the plan's rotation rather than the log's entries because "next
-// time" means the plan's slots, which a mid-session swap does not change.
+// Post-workout. The rows come from finishRows, read from state AFTER the log is saved.
 function SummaryView({ summary, onDone }) {
   const state = useStore((s) => s)
-  const { plan, swaps, customEx, workouts, activities, settings } = state
-  const rotationIndex = summary.log.rotationIndex
+  const { plan, customEx, workouts, activities, settings } = state
 
-  // The last time this same session was done, stated beside today's figures — no colour and
-  // no arrow, the way "Held" is stated. A custom workout has no "same session" to compare.
-  const previous = summary.log.freeform
-    ? null
-    : workouts.findLast((w) => w.id !== summary.log.id && !w.freeform && w.templateName === summary.log.templateName)
-  const previousVolume = previous ? totalVolume(previous.entries) : 0
+  // The last time this same day was done, stated beside today's figures — no colour and no
+  // arrow, the way "Held" is stated.
+  const previous = previousSession(workouts, summary.log, plan.rotation.length)
   const previousLine = previous
     ? [
-        `Last ${previous.templateName}: ${Math.round(durationSeconds(previous.startedAt, previous.finishedAt) / 60)} min`,
-        `${setsCompleted(previous.entries)} sets`,
-        previousVolume > 0 ? `${previousVolume.toLocaleString('en-GB')} kg` : null,
+        `Last ${previous.templateName}: ${previous.minutes} min`,
+        `${previous.sets} sets`,
+        previous.volume > 0 ? `${previous.volume.toLocaleString('en-GB')} kg` : null,
       ]
         .filter(Boolean)
         .join(' · ')
@@ -572,48 +561,12 @@ function SummaryView({ summary, onDone }) {
   // The reason is written to the stored log after the summary was taken, so it is read back
   // from the store, never from `summary.log`.
   const saved = workouts.find((w) => w.id === summary.log.id)
-  const rotation = rotationIndex != null ? plan.rotation[rotationIndex] : null
-
-  const rows = rotation
-    ? rotation.exercises.map((t) => {
-        const target = nextTarget(t.exerciseId, state, rotationIndex)
-        const effectiveId = swaps[t.exerciseId] || t.exerciseId
-        const did = slotResult(summary.log, t.exerciseId, effectiveId)
-        // No change across a swap: the slot reverts next session, so the two weights belong
-        // to two different lifts.
-        const change =
-          !did || did.swapped || did.weightKg == null || target.weightKg == null
-            ? null
-            : Math.round((target.weightKg - did.weightKg) * 100) / 100
-        const sets = did ? did.sets : []
-        return {
-          id: t.exerciseId,
-          entryId: did ? did.exerciseId : null,
-          name: exerciseName(getExercise(did ? did.exerciseId : effectiveId, customEx)),
-          inPlaceOf: did?.swapped ? exerciseName(getExercise(effectiveId, customEx)) : null,
-          // A prescribed set removed mid-session is still a set the plan asked for.
-          sets: [...sets, ...Array.from({ length: Math.max(0, t.sets - sets.length) }, () => ({ done: false }))],
-          repsMax: t.repsMax,
-          target,
-          change,
-        }
-      })
-    : summary.log.entries.map((e) => {
-        // A custom workout has no slot to read a rep window from; one in the plan takes its
-        // slot's, anything else the unplanned default of 8–12.
-        const home = findSlotFor(plan, swaps, e.exerciseId)
-        const slot = home && plan.rotation[home.rotationIndex].exercises.find((x) => x.exerciseId === home.slotId)
-        return {
-          id: e.exerciseId,
-          entryId: e.exerciseId,
-          name: exerciseName(getExercise(e.exerciseId, customEx)),
-          inPlaceOf: null,
-          sets: e.sets,
-          repsMax: slot ? slot.repsMax : UNPLANNED.repsMax,
-          target: null,
-          change: null,
-        }
-      })
+  const rotation = summary.log.rotationIndex != null ? plan.rotation[summary.log.rotationIndex] : null
+  const rows = finishRows(state, summary.log).map((r) => ({
+    ...r,
+    name: exerciseName(getExercise(r.exerciseId, customEx)),
+    inPlaceOf: r.inPlaceOf ? exerciseName(getExercise(r.inPlaceOf, customEx)) : null,
+  }))
 
   // Exercises you actually logged something on, not exercises the session contained — an
   // untouched one is in `entries` with every set unticked and is not a thing you did.
@@ -659,6 +612,7 @@ function SummaryView({ summary, onDone }) {
         <Group>
           {rows.map((r) => {
             const line = setsLine(r.sets)
+            const change = r.change != null ? fmtChange(r.change) : null
             // An exercise removed mid-session has no entry to hold a reason.
             const untouched = r.entryId != null && !r.sets.some((s) => s.done)
             const reason = untouched ? saved?.entries.find((e) => e.exerciseId === r.entryId)?.skipReason : null
@@ -689,10 +643,8 @@ function SummaryView({ summary, onDone }) {
                               size={14}
                             />
                           </span>
-                          {r.change != null && (
-                            <span className={`prog-change${r.change > 0 ? ' up' : r.change < 0 ? ' down' : ''}`}>
-                              {r.change === 0 ? 'Held' : `${r.change > 0 ? '+' : '−'}${Math.abs(r.change)} kg`}
-                            </span>
+                          {change && (
+                            <span className={`prog-change${change.direction ? ` ${change.direction}` : ''}`}>{change.text}</span>
                           )}
                         </span>
                       )}
@@ -775,26 +727,21 @@ function BlockCompleteView() {
   const swaps = useStore((s) => s.swaps)
   const sessionCount = plan.sessionCount
 
-  const blockWorkouts = workouts.filter((w) => w.blockIndex === progress.blockIndex)
-  const done = sessionsDone(workouts, progress.blockIndex)
-  const activityCount = fmtActivityCount(activities.filter((a) => a.blockIndex === progress.blockIndex).length)
-  const first = blockWorkouts[0]
-  const last = blockWorkouts[blockWorkouts.length - 1]
-  const custom = customSessions(workouts, progress.blockIndex)
-  const extra = extraSessions(workouts, progress.blockIndex)
-  const seconds = blockWorkouts.reduce((n, w) => n + durationSeconds(w.startedAt, w.finishedAt), 0)
-  const volume = blockWorkouts.reduce((n, w) => n + totalVolume(w.entries), 0)
+  const block = blockSummary({ workouts, activities, plan, swaps }, progress.blockIndex)
+  const blockWorkouts = block.workouts
+  const done = block.sessions
+  const activityCount = fmtActivityCount(block.activities)
   const facts = [
     fmtCount(done, 'session'),
-    custom > 0 ? `${custom} custom` : null,
-    extra > 0 ? `${extra} extra` : null,
-    fmtHoursMinutes(seconds),
-    volume > 0 ? `${(volume / 1000).toFixed(1)} t lifted` : null,
+    block.custom > 0 ? `${block.custom} custom` : null,
+    block.extra > 0 ? `${block.extra} extra` : null,
+    fmtHoursMinutes(block.seconds),
+    block.volume > 0 ? `${(block.volume / 1000).toFixed(1)} t lifted` : null,
   ]
     .filter(Boolean)
     .join(' · ')
 
-  const changes = blockWeightChanges(blockWorkouts, plan, swaps)
+  const changes = block.changes
     .map((c) => ({ ...c, ...fmtBlockChange(c) }))
     .sort((a, b) => DIRECTION_ORDER[a.direction || 'held'] - DIRECTION_ORDER[b.direction || 'held'])
   const tally = { up: 0, held: 0, down: 0 }
@@ -812,9 +759,9 @@ function BlockCompleteView() {
             </span>
           </ProgressRing>
           <h2 className="done-title">Block {progress.blockIndex + 1} complete</h2>
-          {first && last && (
+          {block.startedAt && (
             <p className="hero-sub tnum">
-              {fmtDate(first.startedAt)} – {fmtDate(last.finishedAt)}
+              {fmtDate(block.startedAt)} – {fmtDate(block.finishedAt)}
             </p>
           )}
         </div>
@@ -839,7 +786,7 @@ function BlockCompleteView() {
             })}
           </div>
           <p className="block-strip-facts">
-            {custom > 0 && <span className="block-strip-key" aria-hidden="true" />}
+            {block.custom > 0 && <span className="block-strip-key" aria-hidden="true" />}
             {facts}
           </p>
           {activityCount && <p className="block-strip-facts">{activityCount}</p>}
@@ -1133,14 +1080,10 @@ function WorkoutFlow({ onFinish }) {
   if (exerciseDone) {
     const allDone = nextIdx === -1
     // What this exercise will ask for next time, as if the session ended now — the same
-    // decision through targetFor, recomputed per render and never stored. The frozen
+    // decision, recomputed per render and never stored. The frozen
     // `current.reason` explains the target you were given, which after the last set is
     // the past: it said "first time" beneath 3×12 on a first session.
-    const ahead = targetFor(
-      current.exerciseId,
-      { repsMin: current.repsMin, repsMax: current.repsMax, prescribed: current.sets, increment: current.increment },
-      weightLogs([...state.workouts, buildWorkoutLog(active, new Date().toISOString())], state.plan, state.swaps, current.exerciseId),
-    )
+    const ahead = targetAfterSession(state, active, current.exerciseId)
     return (
       <>
         <NavBar compact title={exerciseName(exDef)} actions={<>{navActions}{overviewButton}</>} />

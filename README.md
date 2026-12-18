@@ -9,6 +9,8 @@ prescribes the next weight and rep target for each exercise, explains why that n
 chosen, times your rest, and records what you actually lifted. Everything is stored on the
 phone.
 
+https://github.com/user-attachments/assets/5106c7c3-e2b2-4dea-a95b-f8ca9dc75694
+
 <p>
   <img src=".github/screenshots/today.png" width="200" alt="Today: the next session and its targets">
   <img src=".github/screenshots/workout.png" width="200" alt="Logging a set during a workout">
